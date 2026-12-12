@@ -93,6 +93,14 @@ jobs:
             nginx -v
           '
 
+      # The generated Headscale config for each MagicDNS / DNS server /
+      # node expiry choice, checked by `headscale configtest` (0.1.5).
+      - name: Render and test the Headscale configuration
+        env:
+          ADDON: ${{ matrix.addon }}
+          VERSION: ${{ steps.manifest.outputs.version }}
+        run: bash "${ADDON}/tests/test-config-render.sh" "local/${ADDON}:${VERSION}"
+
   release:
     name: Release
     needs: validate
