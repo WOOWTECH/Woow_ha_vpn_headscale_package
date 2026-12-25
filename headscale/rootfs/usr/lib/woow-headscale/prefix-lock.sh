@@ -7,9 +7,14 @@
 # 欄位設成唯讀，所以：
 #   - Headscale 的資料庫（db.sqlite）還沒建立前（全新安裝、第一次啟動還沒成功）：
 #     檢查格式（與 PaaS 的 tailnet_prefix_v4／v6 相同），照設定頁的值使用，並記在
-#     data 的 .woow_prefixes.json（隨備份走）。
+#     data 的 .woow_prefixes.json（隨備份走）。格式不對就停下，訊息給正確寫法。
+#     config.yaml 的 schema 刻意維持 str（與 0.1.7 相同）：用 match() 擋格式的話，
+#     0.1.7 已在使用 Headscale 接受、但不合 PaaS 規則的網段（例如 /26、10.0.0.0/8）
+#     的安裝，升級後會被 Supervisor 以 "has invalid options" 拒絕啟動。所以格式只在
+#     這裡、只在資料庫建立前檢查。
 #   - 資料庫已建立：設定頁的值和記錄的值不同 → 不套用，寫 warning，產生設定一律
 #     用記錄的值，並把設定頁改回記錄的值（POST /addons/self/options，失敗只寫 warning）。
+#     不檢查格式、不停機：記錄的值就是 Headscale 正在用的值。
 #   - 0.1.7 以前已安裝（有 db.sqlite、還沒有記錄檔）→ 記錄上次實際生效的網段，
 #     也就是現有 /etc/headscale/config.yaml 的 prefixes（本次 render 之前讀）。
 #
@@ -84,11 +89,15 @@ woow_prefix_check() {
     fi
     addr=${value%/*}
     len=${value##*/}
-    if [[ ! "${len}" =~ ^[0-9]{1,3}$ ]]; then
-        echo "「${value}」的前綴長度不正確"
+    if [[ "${len}" =~ ^0[0-9]{1,2}$ ]]; then
+        # PaaS 會正規化成 /16 再交給 Headscale；HA 直接交給 Headscale（Go netip 不收 /016），所以請使用者改
+        echo "「${value}」的前綴長度不能有前導 0，應寫成 ${addr}/$((10#${len}))"
         return 1
     fi
-    len=$((10#${len}))
+    if [[ ! "${len}" =~ ^(0|[1-9][0-9]{0,2})$ ]]; then
+        echo "「${value}」的前綴長度不正確（例如 $([[ ${version} == 4 ]] && echo 100.64.0.0/10 || echo fd7a:115c:a1e0::/48)）"
+        return 1
+    fi
     if [[ ${version} == 4 ]]; then
         _woow_prefix_check_v4 "${value}" "${addr}" "${len}"
     else
@@ -99,22 +108,30 @@ woow_prefix_check() {
 _woow_prefix_check_v4() {
     local value=${1} addr=${2} len=${3} ip=0 octet mask network
     local -a octets
-    # 與 PaaS（Python ipaddress）相同：八位組不能有前導 0（100.100.00.0 不收）
-    if [[ ! "${addr}" =~ ^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}$ ]]; then
-        echo "「${value}」不是 IPv4 網段"
+    if [[ ! "${addr}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+        echo "「${value}」不是 IPv4 網段（例如 100.64.0.0/10）"
         return 1
     fi
     IFS=. read -r -a octets <<< "${addr}"
+    # 與 PaaS（Python ipaddress）相同：八位組不能有前導 0（100.100.00.0 不收）
+    if [[ ! "${addr}" =~ ^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}$ ]]; then
+        if ((10#${octets[0]} <= 255 && 10#${octets[1]} <= 255 && 10#${octets[2]} <= 255 && 10#${octets[3]} <= 255)); then
+            echo "「${value}」各段不能有前導 0，應寫成 $((10#${octets[0]})).$((10#${octets[1]})).$((10#${octets[2]})).$((10#${octets[3]}))/${len}"
+        else
+            echo "「${value}」不是 IPv4 網段（例如 100.64.0.0/10）"
+        fi
+        return 1
+    fi
     for octet in "${octets[@]}"; do
         octet=$((10#${octet}))
         if ((octet > 255)); then
-            echo "「${value}」不是 IPv4 網段"
+            echo "「${value}」不是 IPv4 網段（例如 100.64.0.0/10）"
             return 1
         fi
         ip=$(((ip << 8) | octet))
     done
     if ((len > 32)); then
-        echo "「${value}」的前綴長度不正確"
+        echo "「${value}」的前綴長度不正確（IPv4 最多 /24，例如 100.100.0.0/16）"
         return 1
     fi
     mask=$(((0xFFFFFFFF << (32 - len)) & 0xFFFFFFFF))
@@ -125,11 +142,12 @@ _woow_prefix_check_v4() {
     fi
     # 100.64.0.0/10 = 0x64400000，遮罩 0xFFC00000
     if ((len < 10 || (ip & 0xFFC00000) != 0x64400000)); then
-        echo "「${value}」必須在 100.64.0.0/10 之內"
+        echo "「${value}」必須在 100.64.0.0/10 之內（例如 100.64.0.0/10、100.100.0.0/16）"
         return 1
     fi
     if ((len > 24)); then
-        echo "「${value}」太小，前綴長度最多 /24"
+        network=$((ip & 0xFFFFFF00))
+        echo "「${value}」太小，前綴長度最多 /24（例如 $((network >> 24 & 255)).$((network >> 16 & 255)).$((network >> 8 & 255)).0/24）"
         return 1
     fi
 }
@@ -139,7 +157,7 @@ _woow_prefix_check_v6() {
     local -a h=() t=() groups=() net=()
     addr=${addr,,}
     if [[ ! "${addr}" =~ ^[0-9a-f:]+$ || "${addr}" == *:::* || "${addr}" == *::*::* ]]; then
-        echo "「${value}」不是 IPv6 網段"
+        echo "「${value}」不是 IPv6 網段（例如 fd7a:115c:a1e0::/48）"
         return 1
     fi
     if [[ "${addr}" == *::* ]]; then
@@ -148,7 +166,7 @@ _woow_prefix_check_v6() {
         [[ -z "${head}" ]] || IFS=: read -r -a h <<< "${head}"
         [[ -z "${tail}" ]] || IFS=: read -r -a t <<< "${tail}"
         if ((${#h[@]} + ${#t[@]} > 7)); then
-            echo "「${value}」不是 IPv6 網段"
+            echo "「${value}」不是 IPv6 網段（例如 fd7a:115c:a1e0::/48）"
             return 1
         fi
         groups=("${h[@]}")
@@ -157,13 +175,13 @@ _woow_prefix_check_v6() {
     else
         IFS=: read -r -a groups <<< "${addr}"
         if ((${#groups[@]} != 8)) || [[ "${addr}" == :* || "${addr}" == *: ]]; then
-            echo "「${value}」不是 IPv6 網段"
+            echo "「${value}」不是 IPv6 網段（例如 fd7a:115c:a1e0::/48）"
             return 1
         fi
     fi
     for g in "${groups[@]}"; do
         if [[ ! "${g}" =~ ^[0-9a-f]{1,4}$ ]]; then
-            echo "「${value}」不是 IPv6 網段"
+            echo "「${value}」不是 IPv6 網段（例如 fd7a:115c:a1e0::/48）"
             return 1
         fi
     done
@@ -185,11 +203,12 @@ _woow_prefix_check_v6() {
         fi
     done
     if ((len < 48 || net[0] != 0xfd7a || net[1] != 0x115c || net[2] != 0xa1e0)); then
-        echo "「${value}」必須在 fd7a:115c:a1e0::/48 之內"
+        echo "「${value}」必須在 fd7a:115c:a1e0::/48 之內（例如 fd7a:115c:a1e0::/48、fd7a:115c:a1e0:ab12::/64）"
         return 1
     fi
     if ((len > 120)); then
-        echo "「${value}」太小，前綴長度最多 /120"
+        net[7]=$((net[7] & 0xFF00))
+        echo "「${value}」太小，前綴長度最多 /120（例如 $(_woow_prefix_v6_text "${net[@]}")/120）"
         return 1
     fi
 }

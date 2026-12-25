@@ -85,20 +85,25 @@ declare -A bad4=(
     ['100.64.0.0/10; rm -rf /']='前綴長度不正確'
     [100.64.0.256/24]='不是 IPv4'
     [100.64.0.0/33]='前綴長度不正確'
-    [100.100.00.0/16]='不是 IPv4'
-    [100.064.0.0/10]='不是 IPv4'
-    [100.100.0.00/16]='不是 IPv4'
-    [100.100.01.0/24]='不是 IPv4'
+    [100.100.00.0/16]='前導 0，應寫成 100.100.0.0/16'
+    [100.064.0.0/10]='前導 0，應寫成 100.64.0.0/10'
+    [100.100.0.00/16]='前導 0，應寫成 100.100.0.0/16'
+    [100.100.01.0/24]='前導 0，應寫成 100.100.1.0/24'
+    [100.100.0.0/016]='前導 0，應寫成 100.100.0.0/16'
+    [100.64.0.0/26]='最多 /24（例如 100.64.0.0/24）'
+    [100.300.0.0/16]='不是 IPv4'
 )
 for raw in "${!bad4[@]}"; do
     if msg=$(woow_prefix_check 4 "${raw}"); then fail "v4 ${raw} must fail"; fi
     [[ "${msg}" == *"${bad4[${raw}]}"* ]] || fail "v4 ${raw}: message '${msg}' lacks '${bad4[${raw}]}'"
 done
+msg=$(woow_prefix_check 4 '') && fail 'v4 empty must fail'
+[[ "${msg}" == *'要寫成網段（例如 100.64.0.0/10）'* ]] || fail "v4 empty: message '${msg}'"
 declare -A bad6=(
     [fd00::/48]='fd7a:115c:a1e0::/48 之內'
     [fd7a:115c:a1e0::1/64]='fd7a:115c:a1e0::/64'
     [fd7a:115c:a1e0:ab12:3456::/56]='fd7a:115c:a1e0:ab00::/56'
-    [fd7a:115c:a1e0::/124]='/120'
+    [fd7a:115c:a1e0::/124]='最多 /120（例如 fd7a:115c:a1e0::/120）'
     [fd7a:115c::/32]='fd7a:115c:a1e0::/48 之內'
     [100.64.0.0/10]='不是 IPv6'
     [fd7a:115c:a1e0:::/48]='不是 IPv6'
@@ -127,5 +132,29 @@ opts 10.0.0.0/8 fd00::/48
 lock
 [[ "$(got .ipv4_prefix)" == 100.64.0.0/10 ]] || fail 'locked invalid: keeps lock'
 [[ -s "${work}/reverted" ]] || fail 'locked invalid: reverted'
+
+# 8. 0.1.7 已安裝、用的是 Headscale 0.29.4 接受但不合 PaaS 規則的網段（/26、範圍外）：
+#    升級後照樣啟動、沿用該網段，不停機、不回寫（schema 維持 str，Supervisor 也不會擋）
+for pair in '100.64.0.0/26 fd7a:115c:a1e0::/48' '10.0.0.0/8 fd00::/48' '100.64.0.0/10 fd7a:115c:a1e0::/124'; do
+    read -r v4 v6 <<< "${pair}"
+    reset; : > "${work}/data/db.sqlite"    # 0.1.7 已建立資料庫；更新後是新容器，沒有上次的 config.yaml
+    opts "${v4}" "${v6}"
+    (lock) || fail "legacy ${pair}: must not stop"
+    lock
+    [[ "$(got .ipv4_prefix)" == "${v4}" && "$(got .ipv6_prefix)" == "${v6}" ]] || fail "legacy ${pair}: keeps the prefix in use"
+    [[ "$(jq -r '.v4 + " " + .v6' "${work}/data/.woow_prefixes.json")" == "${pair}" ]] || fail "legacy ${pair}: lock"
+    [[ ! -e "${work}/reverted" ]] || fail "legacy ${pair}: must not revert"
+    ! grep -q '^NOK' "${work}/log" || fail "legacy ${pair}: no exit.nok"
+    # 之後在設定頁改成合法值：不套用、回寫原值（以前 match() schema 會讓回寫失敗）
+    opts 100.100.0.0/16 fd7a:115c:a1e0::/48
+    lock
+    [[ "$(got .ipv4_prefix)" == "${v4}" ]] || fail "legacy ${pair}: later change not applied"
+    [[ "$(cat "${work}/reverted")" == "${pair}" ]] || fail "legacy ${pair}: settings page set back"
+done
+
+# 9. schema 不能用會擋舊值的 match()：Supervisor 會讓 0.1.7 已存 /26 等值的安裝起不來
+for key in ipv4_prefix ipv6_prefix; do
+    [[ "$(yq -r ".schema.${key}" "${addon_dir}/config.yaml")" == str ]] || fail "schema ${key} must stay str (format is checked at first start)"
+done
 
 echo 'PASS: prefix lock'

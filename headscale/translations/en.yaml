@@ -22,15 +22,16 @@ configuration:
     name: IPv4 prefix
     description: >-
       IPv4 range to allocate tailnet addresses from. Must be a subnet of
-      100.64.0.0/10 (for example 100.100.0.0/16, at most /24). Used on the
-      first start only: later changes are not
+      100.64.0.0/10 (for example 100.100.0.0/16, at most /24, no leading
+      zeros). Checked and used on the first start only: later changes are not
       applied and are set back when the add-on starts. To change it, back up,
       then uninstall and reinstall the add-on.
   ipv6_prefix:
     name: IPv6 prefix
     description: >-
       IPv6 range to allocate tailnet addresses from. Must be a subnet of
-      fd7a:115c:a1e0::/48 (at most /120). Used on the first start only: later
+      fd7a:115c:a1e0::/48 (at most /120). Checked and used on the first start
+      only: later
       changes are not
       applied and are set back when the add-on starts.
   magic_dns_base_domain:
