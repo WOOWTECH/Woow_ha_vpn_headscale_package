@@ -114,8 +114,14 @@ for level in "${levels[@]}"; do
         [[ -s "${work}/posted.json" ]] || { echo "FAIL: trace: settings page not set to debug" >&2; exit 1; }
         posted=$(jq -r '.options.log_level' "${work}/posted.json")
         [[ "${posted}" == debug ]] || { echo "FAIL: trace: wrote back log_level=${posted}" >&2; exit 1; }
-        docker logs "${tag}-app" 2>&1 | grep -q '記錄等級 trace 改以 debug 執行' \
-            || { echo "FAIL: trace: no warning in the log" >&2; exit 1; }
+        # read the whole log first: with pipefail, `docker logs | grep -q` fails when grep exits early (SIGPIPE)
+        warned=false
+        for _ in 1 2 3 4 5; do
+            app_log=$(docker logs "${tag}-app" 2>&1)
+            if grep -q '記錄等級 trace 改以 debug 執行' <<< "${app_log}"; then warned=true; break; fi
+            sleep 1
+        done
+        ${warned} || { echo "FAIL: trace: no warning in the log" >&2; exit 1; }
     else
         [[ ! -e "${work}/posted.json" ]] || { echo "FAIL: ${level}: settings page must not be rewritten" >&2; exit 1; }
     fi
