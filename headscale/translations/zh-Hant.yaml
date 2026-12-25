@@ -10,8 +10,9 @@ configuration:
   log_level:
     name: 記錄等級
     description: >-
-      Headscale log 的詳細程度。選 trace 時只有 Headscale 本身用 trace，
-      add-on 的啟動程序最多記到 debug，避免把設定（含 ngrok Authtoken）寫進記錄。
+      Headscale log 的詳細程度：debug、info、warn、error（與 PaaS、Podman 相同）。
+      清單裡的 trace 只是讓以前存過 trace 的設定照常啟動：會以 debug 執行，並把這裡改成 debug，
+      因為 Headscale 本身的 trace 會把裝置登入用的 pre-auth key 寫進記錄。
   ipv4_prefix:
     name: IPv4 網段
     description: >-

@@ -49,6 +49,7 @@ jobs:
           bash "${ADDON}/tests/test-s6-layout.sh"
           bash "${ADDON}/tests/test-s6-startup.sh"
           bash "${ADDON}/tests/test-prefix-lock.sh"
+          bash "${ADDON}/tests/test-options.sh"
 
       - name: Check the manifest
         id: manifest
@@ -81,7 +82,8 @@ jobs:
           fi
           docker build "${args[@]}" -t "local/${ADDON}:${VERSION}" "${ADDON}"
 
-      # warn must boot; trace must not print the options (ngrok authtoken) to the log.
+      # warn must boot; trace runs as debug; neither the options (ngrok authtoken) nor a
+      # node's pre-auth key may reach the log at any level.
       - name: Boot the image at every log level
         env:
           ADDON: ${{ matrix.addon }}

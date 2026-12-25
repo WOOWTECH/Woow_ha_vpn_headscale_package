@@ -38,8 +38,16 @@ bashio::addon.config > "${OPTIONS}"
 #     config.yaml）。細節見 /usr/lib/woow-headscale/prefix-lock.sh。
 # ------------------------------------------------------------------------------
 # shellcheck source=/dev/null
+source /usr/lib/woow-headscale/options.sh
+# shellcheck source=/dev/null
 source /usr/lib/woow-headscale/prefix-lock.sh
 woow_prefix_lock "${OPTIONS}" "${DATA}" "${HEADSCALE_CONFIG}"
+
+# ------------------------------------------------------------------------------
+# 1c. 記錄等級 trace 以 debug 執行（Headscale 的 trace 會記下 pre-auth key 原文）。
+#     細節見 /usr/lib/woow-headscale/options.sh。
+# ------------------------------------------------------------------------------
+woow_log_level_cap "${OPTIONS}"
 
 # ------------------------------------------------------------------------------
 # 2. tempio render 兩份 config

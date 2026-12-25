@@ -68,7 +68,7 @@ lock
 [[ "$(jq -r .v6 "${work}/data/.woow_prefixes.json")" == fd7a:115c:a1e0::/48 ]] || fail 'upgrade unchanged: lock v6'
 
 # 5. 格式檢查（與 PaaS tailnet_prefix_v4／v6 相同的規則；PaaS 測試 test_tailnet_prefixes 的案例）
-for ok in 100.64.0.0/10 100.100.0.0/16 100.127.255.0/24; do
+for ok in 100.64.0.0/10 100.100.0.0/16 100.127.255.0/24 100.100.10.0/24 100.100.100.0/24 100.100.200.0/22; do
     woow_prefix_check 4 "${ok}" > /dev/null || fail "v4 ${ok} must pass"
 done
 for ok in fd7a:115c:a1e0::/48 fd7a:115c:a1e0:0::/48 fd7a:115c:a1e0:ab12::/64 FD7A:115C:A1E0:AB00::/56 \
@@ -85,6 +85,10 @@ declare -A bad4=(
     ['100.64.0.0/10; rm -rf /']='前綴長度不正確'
     [100.64.0.256/24]='不是 IPv4'
     [100.64.0.0/33]='前綴長度不正確'
+    [100.100.00.0/16]='不是 IPv4'
+    [100.064.0.0/10]='不是 IPv4'
+    [100.100.0.00/16]='不是 IPv4'
+    [100.100.01.0/24]='不是 IPv4'
 )
 for raw in "${!bad4[@]}"; do
     if msg=$(woow_prefix_check 4 "${raw}"); then fail "v4 ${raw} must fail"; fi

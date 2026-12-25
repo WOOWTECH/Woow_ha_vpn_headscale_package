@@ -13,9 +13,11 @@ configuration:
   log_level:
     name: Log level
     description: >-
-      Verbosity of the Headscale logs. With trace only Headscale itself logs at
-      trace; the add-on's start scripts stop at debug so the options (ngrok
-      authtoken included) are never written to the log.
+      Verbosity of the Headscale logs: debug, info, warn or error (the same
+      levels as PaaS and Podman). trace is still listed only so that a saved
+      trace keeps starting; it runs as debug and this setting is changed to
+      debug, because Headscale's own trace writes a device's pre-auth key to
+      the log.
   ipv4_prefix:
     name: IPv4 prefix
     description: >-

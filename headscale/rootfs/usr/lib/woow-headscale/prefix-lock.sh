@@ -99,7 +99,8 @@ woow_prefix_check() {
 _woow_prefix_check_v4() {
     local value=${1} addr=${2} len=${3} ip=0 octet mask network
     local -a octets
-    if [[ ! "${addr}" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]]; then
+    # 與 PaaS（Python ipaddress）相同：八位組不能有前導 0（100.100.00.0 不收）
+    if [[ ! "${addr}" =~ ^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}$ ]]; then
         echo "「${value}」不是 IPv4 網段"
         return 1
     fi
@@ -218,17 +219,7 @@ _woow_prefix_v6_text() {
     echo "${out}"
 }
 
-# 把 Supervisor 存的使用者設定改回記錄的網段；不經 bashio、不印任何內容。
+# 把 Supervisor 存的使用者設定改回記錄的網段（woow_options_patch 在 options.sh）。
 woow_prefix_revert_options() {
-    local v4=${1} v6=${2} info payload
-    local -a curl_args=(-fsS --max-time 10 -H "Authorization: Bearer ${SUPERVISOR_TOKEN:-}")
-    local api='http://supervisor'
-    if [[ -n "${SUPERVISOR_SOCKET:-}" && -S "${SUPERVISOR_SOCKET}" ]]; then
-        curl_args+=(--unix-socket "${SUPERVISOR_SOCKET}")
-    fi
-    info=$(curl "${curl_args[@]}" "${api}/addons/self/info" 2>/dev/null) || return 1
-    payload=$(jq -c --arg v4 "${v4}" --arg v6 "${v6}" \
-        '{options: (.data.options + {ipv4_prefix: $v4, ipv6_prefix: $v6})}' <<< "${info}") || return 1
-    curl "${curl_args[@]}" -X POST -H 'Content-Type: application/json' \
-        --data-binary @- "${api}/addons/self/options" <<< "${payload}" > /dev/null 2>&1
+    woow_options_patch "$(jq -cn --arg v4 "${1}" --arg v6 "${2}" '{ipv4_prefix: $v4, ipv6_prefix: $v6}')"
 }
