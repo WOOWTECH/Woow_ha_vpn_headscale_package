@@ -2,6 +2,14 @@
 
 本檔案記錄 **Woow Headscale VPN** add-on 的版本變更。
 
+## 0.1.8 (2026-12-25)
+
+- 修正：記錄等級選 `warn` 時 add-on 起不來（`FATAL: Unknown log_level: warn`）。現在 `warn` 正常生效，Headscale 用 `warn`。
+- 修正：記錄等級選 `trace` 時，add-on 啟動程序會把整份設定（含 ngrok Authtoken）寫進記錄。現在只有 Headscale 本身用 `trace`，啟動程序最多記到 `debug`。
+- IPv4／IPv6 網段改成只在第一次啟動時使用，與 PaaS、Podman 相同：Headscale 建立資料庫後，在設定頁修改不會套用，啟動時改回原值並寫 warning。已安裝的 add-on 升級後沿用目前實際使用的網段。
+- IPv4／IPv6 網段加上與 PaaS 相同的格式檢查：IPv4 要在 `100.64.0.0/10` 之內、最多 `/24`；IPv6 要在 `fd7a:115c:a1e0::/48` 之內、最多 `/120`。存檔時檢查範圍；第一次啟動時再檢查主機位元（例如 `100.100.1.5/16` 會停下並提示改成 `100.100.0.0/16`）。
+- 產生設定後刪除暫存的 `/tmp/options.json`。
+
 ## 0.1.7 (2026-12-16)
 
 - 繁中設定頁將「MagicDNS 尾綴」改稱「MagicDNS 網域」，並同步更新相關說明和使用文件。預設值 `ts.local` 和 DNS 行為不變。

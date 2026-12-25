@@ -72,9 +72,9 @@
 | 選項 | 型別 / 預設 | 說明 |
 |------|------------|------|
 | `server_url` | url / `http://homeassistant.local:28080` | 裝置連 control plane 用的 URL，會寫進每台裝置的設定，**必須是裝置實際連得到的位址**。區網測試建議改成 `http://<HA_IP>:28080`（IP 比 mDNS 名穩定）；正式曝露後改成 `https://vpn.example.com`（§8A）。`ngrok_enabled: true` 時此值會被 ngrok public URL **自動覆寫**。⚠️ hostname 不得與 `magic_dns_base_domain` 相同，否則啟動檢查會擋下（§10）。⚠️ 裝置註冊後才改 `server_url`＝所有裝置要重新登入，請先定案再大量註冊。 |
-| `log_level` | list / `info` | Headscale log 等級：`trace` `debug` `info` `warn` `error`。 |
-| `ipv4_prefix` | str / `100.64.0.0/10` | tailnet IPv4 範圍（CGNAT 段，Tailscale 官方同款）。⚠️ 已有節點後更改會使既有節點 IP 失效，非必要勿動。 |
-| `ipv6_prefix` | str / `fd7a:115c:a1e0::/48` | tailnet IPv6 範圍（ULA）。 |
+| `log_level` | list / `info` | Headscale log 等級：`trace` `debug` `info` `warn` `error`。選 `trace` 時 add-on 啟動程序（bashio）最多記到 `debug`，不會把設定與 ngrok Authtoken 寫進記錄。 |
+| `ipv4_prefix` | str / `100.64.0.0/10` | tailnet IPv4 範圍（CGNAT 段，Tailscale 官方同款）。須在 `100.64.0.0/10` 之內、前綴長度最多 `/24`、不能有主機位元（例如 `100.100.0.0/16`；與 PaaS 相同，存檔時檢查範圍，啟動時再檢查主機位元）。只在第一次啟動時使用：Headscale 建立資料庫（`db.sqlite`）後就固定（記在 data 的 `.woow_prefixes.json`），之後修改不會套用，啟動時改回原值並寫 warning。要換網段：備份 → 移除 → 重新安裝。 |
+| `ipv6_prefix` | str / `fd7a:115c:a1e0::/48` | tailnet IPv6 範圍（ULA）。須在 `fd7a:115c:a1e0::/48` 之內、前綴長度最多 `/120`、不能有主機位元。與 `ipv4_prefix` 相同，只在第一次啟動時使用。 |
 | `magic_dns_base_domain` | str / `ts.local` | 「MagicDNS 網域」是節點主機名的尾碼，節點可用 `<hostname>.<user>.ts.local` 互相解析。**不得與 `server_url` 的 hostname 相同**（Headscale 硬性限制）。 |
 | `magic_dns` | bool / `true` | MagicDNS 開關（0.1.5 起）：開啟時裝置可用名稱互連；關閉後只能用 `100.x` 位址，用名稱連線的設定、書籤會失效。 |
 | `dns_nameservers` | list / `cloudflare` | tailnet 裝置使用的 DNS 伺服器（0.1.5 起）：`cloudflare`（1.1.1.1、1.0.0.1＋IPv6）、`google`（8.8.8.8、8.8.4.4＋IPv6）、`quad9`（9.9.9.9、149.112.112.112＋IPv6）。0.1.4 以前固定是 1.1.1.1＋8.8.8.8。 |
