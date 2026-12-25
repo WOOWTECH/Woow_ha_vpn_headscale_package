@@ -48,6 +48,8 @@ jobs:
           set -euo pipefail
           bash "${ADDON}/tests/test-s6-layout.sh"
           bash "${ADDON}/tests/test-s6-startup.sh"
+          bash "${ADDON}/tests/test-prefix-lock.sh"
+          bash "${ADDON}/tests/test-options.sh"
 
       - name: Check the manifest
         id: manifest
@@ -79,6 +81,14 @@ jobs:
               < <(python3 -c 'import sys, yaml; [print(f"{k}={v}") for k, v in ((yaml.safe_load(open(sys.argv[1])) or {}).get("args") or {}).items()]' "${ADDON}/build.yaml")
           fi
           docker build "${args[@]}" -t "local/${ADDON}:${VERSION}" "${ADDON}"
+
+      # warn must boot; trace runs as debug; neither the options (ngrok authtoken) nor a
+      # node's pre-auth key may reach the log at any level.
+      - name: Boot the image at every log level
+        env:
+          ADDON: ${{ matrix.addon }}
+          VERSION: ${{ steps.manifest.outputs.version }}
+        run: bash "${ADDON}/tests/test-log-level.sh" "local/${ADDON}:${VERSION}"
 
       - name: Smoke test Headscale and Headplane artifacts
         env:
