@@ -5,22 +5,22 @@
     "woow-headscale": {
       "id": "woow-headscale",
       "name": "Woow Headscale VPN",
-      "version": "0.1.8",
+      "version": "0.1.9",
       "repository": "WOOWTECH/Woow_ha_vpn_headscale_package",
-      "source_sha": "24c20e7eaec5080decf654fb36829a1f21725e6e",
+      "source_sha": "eea0b4c9cfe7d1985a8e3ef3f72ffa43e55f6fa5",
       "source_path": "headscale",
       "config_file": "config.yaml",
-      "config_sha256": "sha256:a1a6de5f721208398372ed5e3447565d4e2b252ba16da92e8d147f6d55e0e6f8",
-      "archive_sha256": "sha256:6ad2fb58361d35b2ec2db6998804eb507427a0aa19cc20b4753b9690e969ad90",
-      "context_fingerprint": "sha256:f2606d33de403e97275a21c3a747f633d8477f0b3f734c637f75f595c9579bc6",
-      "material_fingerprint": "sha256:1e910507ace634aa9e520e5d23c31e07ea8ce6827f532674d64dc213338c5941",
+      "config_sha256": "sha256:e4e1784fd39900f663f95c1aff9adf6c2c6caaf88018beff74dc17deba1db3b7",
+      "archive_sha256": "sha256:a4c870f6a0435b182f0426091d6edc6a59377ec4fe360017b562addfd9bef749",
+      "context_fingerprint": "sha256:61d0621da61fce46d12efefc1d99f746b053a7a990ed15fc9bf279aa0f0e5d37",
+      "material_fingerprint": "sha256:eea508fdea733f1f6c4ab4d9a4ecfbf1f4e48330d59a97208bf6ee3e5577ec66",
       "architectures": [
         "aarch64",
         "amd64"
       ],
       "config": {
         "name": "Woow Headscale VPN",
-        "version": "0.1.8",
+        "version": "0.1.9",
         "slug": "woow-headscale",
         "description": "Self-hosted Tailscale control plane (Headscale + Headplane) by WoowTech",
         "url": "https://github.com/WOOWTECH/Woow_ha_vpn_headscale_package",
@@ -94,7 +94,7 @@
       "images": {},
       "delivery": "local-source-build",
       "validation": "manifest+source-context+configured-CI (runtime build not certified)",
-      "publisher_run_id": "51784854606",
+      "publisher_run_id": "52126028187",
       "channel": "stable"
     }
   }
