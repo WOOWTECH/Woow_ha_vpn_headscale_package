@@ -83,7 +83,7 @@
 | `ngrok_enabled` | bool / `false` | 啟用內建 ngrok tunnel（§8B）。 |
 | `ngrok_authtoken` | password / 空 | ngrok 帳號的 authtoken（[dashboard.ngrok.com](https://dashboard.ngrok.com) 取得）。`ngrok_enabled: true` 時必填。 |
 | `ngrok_mode` | list / `http` | `http`＝HTTPS tunnel（有效 TLS，建議）；`tcp`＝raw TCP passthrough（無有效 TLS，login-server 用 `http://`，僅測試用；且 ngrok 規定 TCP endpoint 需綁付款卡）。 |
-| `ngrok_domain` | str / 空 | `http` 模式的固定網域（帶入 ngrok `--url`）。留空＝每次重啟拿隨機 URL（見 §8B 警告）。免費帳號可填 ngrok 配發的專屬 dev domain（`xxxx.ngrok-free.dev`，帳號綁定、永久）；reserved/自有網域需付費方案。 |
+| `ngrok_domain` | str / 空 | `http` 模式的固定網域（帶入 ngrok `--url`）。只填網域（例如 `xxxx.ngrok-free.dev`），不加埠或路徑；格式不對時，開了 `http` 模式會在啟動時停下並寫出原因。留空＝每次重啟拿隨機 URL（見 §8B 警告）。免費帳號可填 ngrok 配發的專屬 dev domain（`xxxx.ngrok-free.dev`，帳號綁定、永久）；reserved/自有網域需付費方案。 |
 
 ---
 
