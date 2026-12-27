@@ -34,6 +34,24 @@ readonly NGINX_CONFIG='/etc/nginx/nginx.conf'
 bashio::addon.config > "${OPTIONS}"
 
 # ------------------------------------------------------------------------------
+# 1a. ngrok 網域的格式與 PaaS 的 ngrok.domain 相同（0.1.9）。細節見
+#     /usr/lib/woow-headscale/ngrok-domain.sh。只有開了 ngrok 的 http 模式才會用到
+#     這個值，格式不對時在這裡停下並說明（否則 ngrok 起不來，headscale 等 120 秒
+#     才停）；沒用到時只寫 warning，不影響啟動。
+# ------------------------------------------------------------------------------
+# shellcheck source=/dev/null
+source /usr/lib/woow-headscale/ngrok-domain.sh
+if bashio::config.has_value 'ngrok_domain'; then
+    if ! ngrok_domain_problem=$(woow_ngrok_url "$(bashio::config 'ngrok_domain')"); then
+        if bashio::config.true 'ngrok_enabled' && [[ "$(bashio::config 'ngrok_mode')" == 'http' ]]; then
+            bashio::exit.nok "設定錯誤：ngrok 網域 ${ngrok_domain_problem}。請改正後重新啟動 add-on（留空＝使用這個 ngrok 帳號的免費固定網域）。"
+        fi
+        bashio::log.warning "ngrok 網域 ${ngrok_domain_problem}。目前沒有用到（ngrok 未啟用或是 tcp 模式），開啟 ngrok 的 http 模式前請改正。"
+    fi
+    unset ngrok_domain_problem
+fi
+
+# ------------------------------------------------------------------------------
 # 1b. IPv4／IPv6 網段只在第一次啟動時決定（必須在 render 之前：要讀上次的
 #     config.yaml）。細節見 /usr/lib/woow-headscale/prefix-lock.sh。
 # ------------------------------------------------------------------------------
