@@ -50,6 +50,8 @@ jobs:
           bash "${ADDON}/tests/test-s6-startup.sh"
           bash "${ADDON}/tests/test-prefix-lock.sh"
           bash "${ADDON}/tests/test-options.sh"
+          bash "${ADDON}/tests/test-ngrok-domain.sh"
+          bash "${ADDON}/tests/test-magic-dns-domain.sh"
 
       - name: Check the manifest
         id: manifest
