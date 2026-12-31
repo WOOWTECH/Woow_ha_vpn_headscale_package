@@ -46,7 +46,7 @@ options:
   ngrok_domain: ""
 schema:
   # str? on purpose (0.1.10): empty means http://<this host's name>.local:28080, decided before Headscale creates its
-  # database and kept afterwards (server-url.sh). Supervisor's url? refuses an empty string, so the URL format (the
+  # database (or, after a fallback, before the first device logs in) and kept afterwards (server-url.sh). Supervisor's url? refuses an empty string, so the URL format (the
   # same rule as the former `url`) is checked at start. The former default http://homeassistant.local:28080 counts as
   # empty, so restored shipping backups and installs that never changed it behave the same way (existing devices keep it).
   server_url: str?

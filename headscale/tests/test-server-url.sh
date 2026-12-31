@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# 伺服器 URL 留空（或是 0.1.9 以前的預設值）時用這台的主機名稱，並在 Headscale
-# 建立資料庫後固定下來（rootfs/usr/lib/woow-headscale/server-url.sh）。
-# 不需要 docker：用假的 bashio::log.*／bashio::exit.nok 與假的主機名稱，只要 jq。
+# 伺服器 URL 留空（或是 0.1.9 以前的預設值）時用這台的主機名稱，並在有裝置之前
+# 決定下來（rootfs/usr/lib/woow-headscale/server-url.sh）。
+# 不需要 docker：用假的 bashio::log.*／bashio::exit.nok、假的主機名稱與假的裝置數，只要 jq。
+# 真的 bashio、curl 與 Headscale 資料庫：tests/test-server-url-boot.sh。
 # Usage: bash headscale/tests/test-server-url.sh
 set -euo pipefail
 
@@ -14,10 +15,10 @@ bashio::log.warning() { printf 'WARN %s\n' "$*" >> "${work}/log"; }
 bashio::exit.nok() { printf 'NOK %s\n' "$*" >> "${work}/log"; exit 1; }
 # shellcheck source=/dev/null
 source "${addon_dir}/rootfs/usr/lib/woow-headscale/server-url.sh"
-# 主機名稱：Supervisor /info 的 hostname（bashio::info.hostname）。host_rc≠0 模擬讀不到。
-host='homeassistant'
-host_rc=0
-woow_server_url_hostname() { printf '%s' "${host}"; return "${host_rc}"; }
+# 主機名稱（Supervisor /info）：host_rc≠0 模擬讀不到。裝置數：nodes_rc≠0 模擬數不出來。
+host='homeassistant'; host_rc=0; nodes=0; nodes_rc=0
+woow_server_url_hostname() { [[ "${host_rc}" == 0 ]] || return 1; printf '%s' "${host}"; }
+woow_server_url_nodes() { [[ "${nodes_rc}" == 0 ]] || return 1; printf '%s' "${nodes}"; }
 
 LEGACY='http://homeassistant.local:28080'
 passed=0
@@ -25,112 +26,152 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { passed=$((passed + 1)); }
 # opts <server_url JSON value>：其他設定照預設，帶一個 token 確認不會進記錄
 opts() { jq -n --argjson v "$1" '{server_url: $v, magic_dns_base_domain: "ts.local", ngrok_authtoken: "fake-token"} | with_entries(select(.value != "__absent__"))' > "${work}/options.json"; }
-reset() { rm -rf "${work}/data" "${work}/log"; mkdir -p "${work}/data"; host='homeassistant'; host_rc=0; }
+reset() { rm -rf "${work}/data" "${work}/log"; mkdir -p "${work}/data"; host='homeassistant'; host_rc=0; nodes=0; nodes_rc=0; }
 resolve() { ( woow_server_url "${work}/options.json" "${work}/data" ); }
+start() { opts "${1:-\"\"}"; resolve; }   # 一次啟動：設定頁的值不變（Supervisor 每次重寫 options.json）
 got() { jq -r '.server_url' "${work}/options.json"; }
 locked() { cat "${work}/data/.woow_server_url" 2>/dev/null || true; }
+marked() { [[ -e "${work}/data/.woow_server_url_fallback" ]]; }
 db() { : > "${work}/data/db.sqlite"; }
+warns() { grep -c '^WARN' "${work}/log" || true; }
 
 # 1. 全新安裝、留空、官方機（主機名稱 homeassistant）：和 0.1.9 的預設值完全相同
-reset; opts '""'
-resolve
+reset; start
 [[ "$(got)" == "${LEGACY}" ]] || fail "empty on homeassistant: got $(got)"
-[[ "$(locked)" == "${LEGACY}" ]] || fail 'empty on homeassistant: lock'
+[[ "$(locked)" == "${LEGACY}" ]] || fail 'empty on homeassistant: record'
+! marked || fail 'empty on homeassistant: no marker'
 pass
 
 # 2. 全新安裝、留空、品牌機（主機名稱 simon）
-reset; opts '""'; host='simon'
-resolve
+reset; host='simon'; start
 [[ "$(got)" == 'http://simon.local:28080' ]] || fail "empty on simon: got $(got)"
-[[ "$(locked)" == 'http://simon.local:28080' ]] || fail 'empty on simon: lock'
+[[ "$(locked)" == 'http://simon.local:28080' ]] || fail 'empty on simon: record'
 grep -q '^INFO .*http://simon.local:28080' "${work}/log" || fail 'empty on simon: info line'
+[[ "$(warns)" == 0 ]] || fail 'empty on simon: no warning'
 pass
 
 # 3. 出貨備份還原到品牌機：設定頁存的是 0.1.9 的預設值、data 已清空 → 也用主機名稱
-reset; opts "\"${LEGACY}\""; host='simon'
-resolve
+reset; host='simon'; start "\"${LEGACY}\""
 [[ "$(got)" == 'http://simon.local:28080' ]] || fail "legacy on fresh simon: got $(got)"
 pass
 
-# 4. 欄位不存在或是 null（Supervisor 沒存這個 key）也算留空
+# 4. 欄位不存在、null、只有空白也算留空
 for v in '"__absent__"' 'null' '"   "'; do
-    reset; opts "${v}"; host='woowtech'
-    resolve
+    reset; host='woowtech'; start "${v}"
     [[ "$(got)" == 'http://woowtech.local:28080' ]] || fail "value ${v}: got $(got)"
 done
 pass
 
 # 5. 主機名稱大小寫：mDNS 不分大小寫，寫成小寫
-reset; opts '""'; host='Simon'
-resolve
+reset; host='Simon'; start
 [[ "$(got)" == 'http://simon.local:28080' ]] || fail "upper-case host: got $(got)"
 pass
 
 # 6. 資料庫建立後主機名稱改了：沿用第一次的值，裝置不必重新登入
-reset; opts '""'; host='simon'
-resolve; db
-host='apporo'; opts '""'
-resolve
+reset; host='simon'; start; db
+host='apporo'; start
 [[ "$(got)" == 'http://simon.local:28080' ]] || fail "renamed after db: got $(got)"
-opts "\"${LEGACY}\""
-resolve
+start "\"${LEGACY}\""
 [[ "$(got)" == 'http://simon.local:28080' ]] || fail "renamed after db, legacy value: got $(got)"
 pass
 
 # 7. 第一次啟動沒成功（還沒有資料庫）：還可以跟著主機名稱改
-reset; opts '""'; host='simon'
-resolve
-host='apporo'; opts '""'
-resolve
+reset; host='simon'; start
+host='apporo'; start
 [[ "$(got)" == 'http://apporo.local:28080' ]] || fail "no db yet: got $(got)"
-[[ "$(locked)" == 'http://apporo.local:28080' ]] || fail 'no db yet: lock'
+[[ "$(locked)" == 'http://apporo.local:28080' ]] || fail 'no db yet: record'
 pass
 
-# 8. 0.1.9 以前就裝好的（有資料庫、沒有記錄檔）：不論主機名稱，沿用 homeassistant.local
+# 8. 0.1.9 以前就裝好的（有資料庫、沒有記錄檔、沒有暫用標記）：不論主機名稱，沿用 homeassistant.local
 for v in '""' "\"${LEGACY}\"" '"__absent__"'; do
-    reset; db; opts "${v}"; host='simon'
-    resolve
+    reset; db; host='simon'; start "${v}"
     [[ "$(got)" == "${LEGACY}" ]] || fail "existing install ${v}: got $(got)"
-    [[ "$(locked)" == "${LEGACY}" ]] || fail "existing install ${v}: lock"
-    host='apporo'; opts "${v}"; resolve
+    [[ "$(locked)" == "${LEGACY}" ]] || fail "existing install ${v}: record"
+    host='apporo'; start "${v}"
     [[ "$(got)" == "${LEGACY}" ]] || fail "existing install ${v}, second start: got $(got)"
 done
 pass
 
-# 9. 設定頁填的值照用，不論有沒有資料庫、主機名稱是什麼，也不寫記錄檔
+# 9. 設定頁填的值（去掉前後空白）照用，不論有沒有資料庫、主機名稱是什麼，也不寫記錄檔
 for withdb in no yes; do
     reset; [[ "${withdb}" == yes ]] && db
-    opts '"https://vpn.example.com"'; host='simon'
-    resolve
-    [[ "$(got)" == 'https://vpn.example.com' ]] || fail "explicit (db ${withdb}): got $(got)"
-    [[ -z "$(locked)" ]] || fail "explicit (db ${withdb}): must not write the lock"
+    host='simon'; start '"  https://vpn.example.com  "'
+    [[ "$(got)" == 'https://vpn.example.com' ]] || fail "explicit (db ${withdb}): got '$(got)'"
+    [[ -z "$(locked)" ]] || fail "explicit (db ${withdb}): must not write the record"
 done
-reset; opts '"http://192.168.2.25:28080"'
-resolve
+reset; start '"http://192.168.2.25:28080"'
 [[ "$(got)" == 'http://192.168.2.25:28080' ]] || fail "explicit IP: got $(got)"
 pass
 
-# 10. 讀不到主機名稱或不是合格的名稱：用 homeassistant.local 並寫 warning（不停機）
-for bad in rc '' 'null' 'bad_name' '-simon' 'a.b' "$(printf 'x%.0s' {1..64})"; do
-    reset; opts '""'
+# 10. 讀不到主機名稱或不是合格的名稱：這次暫用 homeassistant.local，一行 warning，不停機，
+#     不寫記錄檔、改寫暫用標記
+for bad in rc '' 'bad_name' '-simon' 'a.b' 'x y' "$(printf 'x%.0s' {1..64})"; do
+    reset
     if [[ "${bad}" == rc ]]; then host_rc=1; else host="${bad}"; fi
-    resolve
+    start
     [[ "$(got)" == "${LEGACY}" ]] || fail "bad host '${bad}': got $(got)"
-    grep -q '^WARN .*主機名稱' "${work}/log" || fail "bad host '${bad}': warning"
+    [[ "$(warns)" == 1 ]] && grep -q '^WARN 讀不到合格的主機名稱' "${work}/log" || fail "bad host '${bad}': one warning"
+    [[ -z "$(locked)" ]] || fail "bad host '${bad}': must not record the fallback"
+    marked || fail "bad host '${bad}': marker"
 done
 pass
 
-# 11. 填的值不是網址（schema 從 url 改成 str? 後由這裡擋，規則同 Supervisor 的 url）：停下並說明
-for bad in 'homeassistant.local:28080' 'http://' 'http:///x' 'just text'; do
+# 11. 暫用之後：資料庫建立了、還沒有裝置，下次讀得到主機名稱 → 改用主機名稱並記下
+reset; host_rc=1; start; db
+host_rc=0; host='simon'; nodes=0; start
+[[ "$(got)" == 'http://simon.local:28080' ]] || fail "fallback then host, no nodes: got $(got)"
+[[ "$(locked)" == 'http://simon.local:28080' ]] || fail 'fallback then host: record'
+! marked || fail 'fallback then host: marker removed'
+host='apporo'; start
+[[ "$(got)" == 'http://simon.local:28080' ]] || fail "fallback then host, later rename: got $(got)"
+pass
+
+# 12. 暫用期間已有裝置登入 → 固定用暫用的值（裝置正在用它），移除標記
+reset; host_rc=1; start; db
+host_rc=0; host='simon'; nodes=2; start
+[[ "$(got)" == "${LEGACY}" ]] || fail "fallback with nodes: got $(got)"
+[[ "$(locked)" == "${LEGACY}" ]] || fail 'fallback with nodes: record'
+! marked || fail 'fallback with nodes: marker removed'
+pass
+
+# 13. 暫用期間還是讀不到主機名稱、或數不出裝置數 → 照舊暫用，標記留著
+reset; host_rc=1; start; db; start
+[[ "$(got)" == "${LEGACY}" ]] && marked && [[ -z "$(locked)" ]] || fail 'fallback twice'
+reset; host_rc=1; start; db
+host_rc=0; host='simon'; nodes_rc=1; rm -f "${work}/log"; start
+[[ "$(got)" == "${LEGACY}" ]] && marked && [[ -z "$(locked)" ]] || fail 'fallback, nodes unknown'
+grep -q '^WARN 數不出已登入的裝置數' "${work}/log" || fail 'fallback, nodes unknown: warning'
+pass
+
+# 14. 記錄檔損壞：warning，當成暫用標記處理（有資料庫、沒有裝置 → 用主機名稱）
+for junk in 'garbage' '' 'http://'; do
+    reset; db; printf '%s' "${junk}" > "${work}/data/.woow_server_url"; host='simon'; start
+    [[ "$(got)" == 'http://simon.local:28080' ]] || fail "bad record '${junk}': got $(got)"
+    grep -q '^WARN 記錄的伺服器 URL 不是合格的網址' "${work}/log" || fail "bad record '${junk}': warning"
+    [[ "$(locked)" == 'http://simon.local:28080' ]] || fail "bad record '${junk}': record rewritten"
+done
+reset; db; printf 'garbage' > "${work}/data/.woow_server_url"; host='simon'; nodes=1; start
+[[ "$(got)" == "${LEGACY}" ]] || fail "bad record with nodes: got $(got)"
+pass
+
+# 15. 記錄檔寫不進去：warning，不停機，這次照樣用決定的值
+reset; host='simon'; chmod 500 "${work}/data"; start; chmod 700 "${work}/data"
+if [[ "$(id -u)" != 0 ]]; then
+    [[ "$(got)" == 'http://simon.local:28080' ]] || fail "unwritable data: got $(got)"
+    grep -q '^WARN 無法寫入' "${work}/log" || fail 'unwritable data: warning'
+fi
+pass
+
+# 16. 填的值不是網址（schema 從 url 改成 str? 後由這裡擋，規則同 Supervisor 的 url）：停下並說明
+for bad in 'homeassistant.local:28080' 'http://' 'http:///x' 'just text' 'http://a b'; do
     reset; opts "$(jq -n --arg v "${bad}" '$v')"
     if resolve; then fail "not a URL '${bad}': must stop"; fi
     grep -q '^NOK 設定錯誤：伺服器 URL' "${work}/log" || fail "not a URL '${bad}': message"
 done
 pass
 
-# 12. 其他設定不動，token 不進記錄
-reset; opts '""'; host='simon'
-resolve
+# 17. 其他設定不動，token 不進記錄
+reset; host='simon'; start
 [[ "$(jq -r .ngrok_authtoken "${work}/options.json")" == fake-token ]] || fail 'other options kept'
 [[ "$(jq -r .magic_dns_base_domain "${work}/options.json")" == ts.local ]] || fail 'other options kept'
 ! grep -q fake-token "${work}/log" || fail 'token must never reach the log'
