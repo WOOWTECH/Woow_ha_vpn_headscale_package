@@ -13,6 +13,8 @@
 #     restarts with /info answering "simon": a device uses the fallback URL, so it stays
 #     http://homeassistant.local:28080 and that is recorded.
 # The containers run on their own docker network (no host networking).
+# Logs are read into a variable before grep: with pipefail, `docker logs | grep -q` fails when grep
+# exits before docker logs has written everything (SIGPIPE).
 # Needs docker. Usage: bash headscale/tests/test-server-url-boot.sh <image>
 set -euo pipefail
 
@@ -86,7 +88,8 @@ fail() { echo "FAIL: $*" >&2; docker logs "${tag}-app" 2>&1 | sed 's/^/  log: /'
 info() { printf '%s\n' "$1" > "${work}/info"; chmod 644 "${work}/info"; }
 up() { # wait until Headscale answers; $1 = how many "Configuration generation complete" lines to wait for
     for _ in $(seq 1 60); do
-        if [[ "$(docker logs "${tag}-app" 2>&1 | grep -c 'Configuration generation complete' || true)" -ge "$1" ]] \
+        boot_log=$(docker logs "${tag}-app" 2>&1 || true)
+        if [[ "$(grep -c 'Configuration generation complete' <<< "${boot_log}" || true)" -ge "$1" ]] \
             && docker exec "${tag}-app" curl -fs http://127.0.0.1:8080/health > /dev/null 2>&1; then
             return 0
         fi
@@ -128,7 +131,7 @@ docker restart "${tag}-app" > /dev/null; up 2
 [[ "$(url)" == 'http://simon.local:28080' ]] || fail "B: server_url $(url)"
 [[ "$(record)" == 'http://simon.local:28080' ]] || fail "B: record '$(record)'"
 ! marker || fail 'B: marker must be gone'
-! own | grep -q 'ERROR' || fail 'B: ERROR line in the log'
+logs=$(own); ! grep -q 'ERROR' <<< "${logs}" || fail 'B: ERROR line in the log'
 echo "PASS B: restart with host simon and no device -> http://simon.local:28080, recorded"
 
 # C. null host name, a device logs in, restart with simon -> stays on the fallback URL
@@ -164,7 +167,8 @@ docker restart "${tag}-app" > /dev/null; up 2
 [[ "$(url)" == "${LEGACY}" ]] || fail "C: with a device, server_url $(url), want ${LEGACY}"
 [[ "$(record)" == "${LEGACY}" ]] || fail "C: record '$(record)'"
 ! marker || fail 'C: marker must be gone'
-docker logs "${tag}-app" 2>&1 | grep -q '暫用時已有 1 個裝置登入' || fail 'C: no info line about the device'
-! own | grep -q 'ERROR' || fail 'C: ERROR line in the log'
+logs=$(own)
+grep -q '暫用時已有 1 個裝置登入' <<< "${logs}" || fail 'C: no info line about the device'
+! grep -q 'ERROR' <<< "${logs}" || fail 'C: ERROR line in the log'
 echo "PASS C: null host name, a device logged in, restart with simon -> stays ${LEGACY}, recorded"
 echo "PASS: server_url boot (3 scenarios)"
