@@ -19,6 +19,10 @@ source "${addon_dir}/rootfs/usr/lib/woow-headscale/server-url.sh"
 host='homeassistant'; host_rc=0; nodes=0; nodes_rc=0
 woow_server_url_hostname() { [[ "${host_rc}" == 0 ]] || return 1; printf '%s' "${host}"; }
 woow_server_url_nodes() { [[ "${nodes_rc}" == 0 ]] || return 1; printf '%s' "${nodes}"; }
+# 寫不進去／刪不掉（唯讀的 /data）：fail_mv／fail_rm 是要失敗的檔名（basename，空白分隔）
+fail_mv=''; fail_rm=''
+mv() { local dst=${!#}; [[ " ${fail_mv} " != *" ${dst##*/} "* ]] || return 1; command mv "$@"; }
+rm() { local f; for f in "$@"; do [[ "${f}" == -* || " ${fail_rm} " != *" ${f##*/} "* ]] || return 1; done; command rm "$@"; }
 
 LEGACY='http://homeassistant.local:28080'
 passed=0
@@ -26,8 +30,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { passed=$((passed + 1)); }
 # opts <server_url JSON value>：其他設定照預設，帶一個 token 確認不會進記錄
 opts() { jq -n --argjson v "$1" '{server_url: $v, magic_dns_base_domain: "ts.local", ngrok_authtoken: "fake-token"} | with_entries(select(.value != "__absent__"))' > "${work}/options.json"; }
-reset() { rm -rf "${work}/data" "${work}/log"; mkdir -p "${work}/data"; host='homeassistant'; host_rc=0; nodes=0; nodes_rc=0; }
-resolve() { ( woow_server_url "${work}/options.json" "${work}/data" ); }
+reset() { rm -rf "${work}/data" "${work}/log" "${work}/config.yaml"; mkdir -p "${work}/data"; host='homeassistant'; host_rc=0; nodes=0; nodes_rc=0; fail_mv=''; fail_rm=''; }
+resolve() { ( woow_server_url "${work}/options.json" "${work}/data" "${work}/config.yaml" ); }
 start() { opts "${1:-\"\"}"; resolve; }   # 一次啟動：設定頁的值不變（Supervisor 每次重寫 options.json）
 got() { jq -r '.server_url' "${work}/options.json"; }
 locked() { cat "${work}/data/.woow_server_url" 2>/dev/null || true; }
@@ -143,23 +147,68 @@ host_rc=0; host='simon'; nodes_rc=1; rm -f "${work}/log"; start
 grep -q '^WARN 數不出已登入的裝置數' "${work}/log" || fail 'fallback, nodes unknown: warning'
 pass
 
-# 14. 記錄檔損壞：warning，當成暫用標記處理（有資料庫、沒有裝置 → 用主機名稱）
+# 14. 記錄檔損壞（有資料庫、沒有標記）：warning，依序用上次的 config.yaml、目前的主機名稱、0.1.9 的預設值
 for junk in 'garbage' '' 'http://'; do
-    reset; db; printf '%s' "${junk}" > "${work}/data/.woow_server_url"; host='simon'; start
+    reset; db; printf '%s' "${junk}" > "${work}/data/.woow_server_url"; host='simon'; nodes=1; start
     [[ "$(got)" == 'http://simon.local:28080' ]] || fail "bad record '${junk}': got $(got)"
     grep -q '^WARN 記錄的伺服器 URL 不是合格的網址' "${work}/log" || fail "bad record '${junk}': warning"
     [[ "$(locked)" == 'http://simon.local:28080' ]] || fail "bad record '${junk}': record rewritten"
 done
-reset; db; printf 'garbage' > "${work}/data/.woow_server_url"; host='simon'; nodes=1; start
-[[ "$(got)" == "${LEGACY}" ]] || fail "bad record with nodes: got $(got)"
+for quoted in '"http://woowtech.local:28080"' 'http://woowtech.local:28080'; do
+    reset; db; printf 'garbage' > "${work}/data/.woow_server_url"; host='simon'; nodes=3
+    printf '# x\nserver_url: %s\nlisten_addr: 0.0.0.0:8080\n' "${quoted}" > "${work}/config.yaml"
+    start
+    [[ "$(got)" == 'http://woowtech.local:28080' ]] || fail "bad record, previous config ${quoted}: got $(got)"
+    [[ "$(locked)" == 'http://woowtech.local:28080' ]] || fail "bad record, previous config ${quoted}: record"
+done
+# ngrok 開著時上次的 config.yaml 是 ngrok 網址，不採用
+reset; db; printf 'garbage' > "${work}/data/.woow_server_url"; host='simon'; nodes=3
+printf 'server_url: "https://abc.ngrok-free.app"\n' > "${work}/config.yaml"
+opts '""'; jq '.ngrok_enabled = true' "${work}/options.json" > "${work}/o" && command mv "${work}/o" "${work}/options.json"; resolve
+[[ "$(got)" == 'http://simon.local:28080' ]] || fail "bad record, ngrok: got $(got)"
+reset; db; printf 'garbage' > "${work}/data/.woow_server_url"; host_rc=1; nodes=3; start
+[[ "$(got)" == "${LEGACY}" ]] || fail "bad record, nothing else: got $(got)"
 pass
 
-# 15. 記錄檔寫不進去：warning，不停機，這次照樣用決定的值
-reset; host='simon'; chmod 500 "${work}/data"; start; chmod 700 "${work}/data"
-if [[ "$(id -u)" != 0 ]]; then
-    [[ "$(got)" == 'http://simon.local:28080' ]] || fail "unwritable data: got $(got)"
-    grep -q '^WARN 無法寫入' "${work}/log" || fail 'unwritable data: warning'
-fi
+# 15. 記錄檔寫不進去：不用沒記下的網址（0.1.9 的預設值，沒有記錄檔時下次也是它），寫 warning，不停機
+reset; host='simon'; fail_mv='.woow_server_url'; start
+[[ "$(got)" == "${LEGACY}" ]] || fail "unsaved derive: got $(got)"
+grep -q '^WARN 無法記下 http://simon.local:28080，伺服器 URL 這次暫用' "${work}/log" || fail 'unsaved derive: warning'
+marked || fail 'unsaved derive: marker'
+# 之後一直寫不進去也刪不掉：資料庫建立後仍是 0.1.9 的預設值
+db; fail_rm='.woow_server_url_fallback'; start
+[[ "$(got)" == "${LEGACY}" ]] || fail "unsaved derive, db: got $(got)"
+# 標記也寫不進去：有資料庫、沒有記錄檔、沒有標記 → 0.1.9 的預設值，一致
+reset; host='simon'; fail_mv='.woow_server_url'; start; command rm -f "${work}/data/.woow_server_url_fallback"; db; fail_mv=''; start
+[[ "$(got)" == "${LEGACY}" ]] || fail "no record, no marker: got $(got)"
+# 有資料庫、暫用標記、沒有裝置：記錄寫進去了但標記刪不掉 → 這次暫用（標記優先，下次再試）
+reset; host_rc=1; start; db; host_rc=0; host='simon'; fail_rm='.woow_server_url_fallback'; start
+[[ "$(got)" == "${LEGACY}" ]] || fail "marker not removable: got $(got)"
+grep -q '^WARN 無法刪除' "${work}/log" || fail 'marker not removable: warning'
+nodes=2; fail_rm=''; start
+[[ "$(got)" == "${LEGACY}" && "$(locked)" == "${LEGACY}" ]] || fail "marker not removable, then devices: got $(got) / $(locked)"
+pass
+
+# 18. 標記＋合格的記錄＋資料庫＋已有裝置 → 0.1.9 的預設值，不用記錄的值
+reset; db; printf 'http://simon.local:28080' > "${work}/data/.woow_server_url"; : > "${work}/data/.woow_server_url_fallback"
+host='simon'; nodes=2; start
+[[ "$(got)" == "${LEGACY}" ]] || fail "marker wins over record: got $(got)"
+[[ "$(locked)" == "${LEGACY}" ]] && ! marked || fail 'marker wins over record: record rewritten, marker removed'
+pass
+
+# 19. 記錄了主機名稱、還沒有資料庫就失敗；下次讀不到主機名稱 → 用記錄的值（不暫用），資料庫建立後仍是它
+reset; host='simon'; start
+host_rc=1; start
+[[ "$(got)" == 'http://simon.local:28080' ]] || fail "recorded, then no host: got $(got)"
+! marked || fail 'recorded, then no host: no marker'
+db; nodes=1; start
+[[ "$(got)" == 'http://simon.local:28080' ]] || fail "recorded, then db: got $(got)"
+pass
+
+# 20. 刪不掉暫用時的舊記錄（唯讀）：只寫 warning，不中止
+reset; printf 'garbage' > "${work}/data/.woow_server_url"; host_rc=1; fail_rm='.woow_server_url'; start
+[[ "$(got)" == "${LEGACY}" ]] || fail "rm fails: got $(got)"
+grep -q '^WARN 無法刪除' "${work}/log" || fail 'rm fails: warning'
 pass
 
 # 16. 填的值不是網址（schema 從 url 改成 str? 後由這裡擋，規則同 Supervisor 的 url）：停下並說明

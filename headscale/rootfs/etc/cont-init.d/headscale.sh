@@ -85,7 +85,7 @@ woow_magic_dns_check "${OPTIONS}" "${HEADSCALE_CONFIG}"
 # ------------------------------------------------------------------------------
 # shellcheck source=/dev/null
 source /usr/lib/woow-headscale/server-url.sh
-woow_server_url "${OPTIONS}" "${DATA}"
+woow_server_url "${OPTIONS}" "${DATA}" "${HEADSCALE_CONFIG}"
 
 # ------------------------------------------------------------------------------
 # 2. tempio render 兩份 config

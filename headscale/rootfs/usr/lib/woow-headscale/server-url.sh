@@ -18,13 +18,19 @@
 #         用目前的主機名稱並記下。
 #       - 已有資料庫、沒有記錄檔、也沒有暫用標記（0.1.9 以前就裝好的）：用 0.1.9 的
 #         預設值並記下，也就是裝置正在用的值。舊客戶不受影響。
-#   - 讀不到合格的主機名稱：這次用 0.1.9 的預設值並寫一行 warning，不停機；不寫記錄檔，
-#     改寫暫用標記 .woow_server_url_fallback。之後的啟動：
+#   - 讀不到合格的主機名稱、還沒有資料庫：有合格的記錄（先前讀到過主機名稱）就用記錄的值；
+#     沒有的話這次用 0.1.9 的預設值並寫一行 warning，不停機，移除記錄檔、改寫暫用標記
+#     .woow_server_url_fallback。
+#   - 已有資料庫又有暫用標記（標記優先於記錄檔）：
 #       - 讀到主機名稱、資料庫裡還沒有任何裝置 → 改用主機名稱並記下，移除標記；
 #       - 已經有裝置登入（它們用的是暫用的值）→ 記下 0.1.9 的預設值，移除標記；
 #       - 還是讀不到、或數不出裝置數 → 這次照舊暫用，標記留著。
-#   - 記錄檔的內容不是合格的網址（例如檔案損壞）：寫 warning，當成暫用標記處理。
-# 主機名稱是 homeassistant 的官方機，結果和 0.1.9 完全相同。
+#   - 記錄檔的內容不是合格的網址（例如檔案損壞）、已有資料庫、沒有標記：寫 warning，
+#     依序改用上次產生的 config.yaml 裡的 server_url（沒開 ngrok 時那就是裝置在用的值）、
+#     目前主機名稱的網址、0.1.9 的預設值，並記下。
+# 不變的規則：除了 0.1.9 的預設值，任何網址都要先記進記錄檔（而且暫用標記已移除）才會使用。
+# 寫不進去就這次用 0.1.9 的預設值（沒有記錄檔、已有資料庫時下次也會是它），裝置登入的
+# 網址之後不會變。主機名稱是 homeassistant 的官方機，結果和 0.1.9 完全相同。
 #
 # 不用 bashio::info.hostname：讀不到時 bashio 會在記錄寫 ERROR（它寫到 LOG_FD，
 # 不能用 2>/dev/null 蓋掉）。這裡直接用 curl，讀不到時只寫自己的那一行 warning。
@@ -58,14 +64,6 @@ woow_server_url_nodes() {
     ' "${1}" 2> /dev/null
 }
 
-# woow_server_url_save <file> <value>：寫入失敗只寫 warning（不靜靜略過，也不停機）。
-woow_server_url_save() {
-    if ! { printf '%s' "${2}" > "${1}.tmp" && mv -f "${1}.tmp" "${1}"; } 2> /dev/null; then
-        rm -f "${1}.tmp" 2> /dev/null || true
-        bashio::log.warning "無法寫入 ${1}；下次啟動會重新決定伺服器 URL。"
-    fi
-}
-
 # woow_server_url_host_url：印出 http://<主機名稱>.local:28080；沒有合格的主機名稱就回非 0。
 woow_server_url_host_url() {
     local name
@@ -75,13 +73,47 @@ woow_server_url_host_url() {
     printf 'http://%s.local:28080' "${name}"
 }
 
-# woow_server_url <options.json> <data dir>
+# woow_server_url_save <file> <value>：tmp＋mv 寫入；失敗回非 0（由呼叫端寫 warning）。
+woow_server_url_save() {
+    if { printf '%s' "${2}" > "${1}.tmp" && mv -f "${1}.tmp" "${1}"; } 2> /dev/null; then
+        return 0
+    fi
+    rm -f "${1}.tmp" 2> /dev/null || true
+    return 1
+}
+
+# woow_server_url_drop <file>：刪除；失敗寫 warning 並回非 0（不在 errexit 下中止）。
+woow_server_url_drop() {
+    [[ -e "${1}" ]] || return 0
+    if rm -f "${1}" 2> /dev/null; then
+        return 0
+    fi
+    bashio::log.warning "無法刪除 ${1}。"
+    return 1
+}
+
+# woow_server_url_mark <file>：寫暫用標記；失敗寫 warning 並回非 0。
+woow_server_url_mark() {
+    if : 2> /dev/null > "${1}"; then
+        return 0
+    fi
+    bashio::log.warning "無法寫入 ${1}。"
+    return 1
+}
+
+# woow_server_url_previous <config.yaml>：印出上次產生的 Headscale 設定裡的 server_url。
+woow_server_url_previous() {
+    [[ -r "${1}" ]] || return 1
+    sed -n 's/^server_url:[[:space:]]*"\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' "${1}" 2> /dev/null | head -n 1
+}
+
+# woow_server_url <options.json> <data dir> [<current headscale config.yaml>]
 # 會就地把 <options.json> 的 server_url 改寫為實際使用的值。
 woow_server_url() {
-    local options=${1} data=${2}
+    local options=${1} data=${2} config=${3:-/etc/headscale/config.yaml}
     local record="${data}/.woow_server_url" marker="${data}/.woow_server_url_fallback"
     local db="${data}/db.sqlite"
-    local want url='' recorded='' derived='' count=''
+    local want url='' recorded='' state=none derived='' count='' previous=''
 
     want=$(jq -r '.server_url // ""' "${options}")
     want="${want#"${want%%[![:space:]]*}"}"
@@ -97,51 +129,93 @@ woow_server_url() {
     else
         if [[ -e "${record}" ]]; then
             recorded=$(< "${record}") || recorded=''
-            if ! woow_server_url_valid "${recorded}"; then
-                bashio::log.warning "記錄的伺服器 URL 不是合格的網址，重新決定。"
-                rm -f "${record}"
-                : > "${marker}" 2> /dev/null || true
+            if woow_server_url_valid "${recorded}"; then
+                state=valid
+            else
+                state=corrupt
                 recorded=''
+                bashio::log.warning "記錄的伺服器 URL 不是合格的網址，重新決定。"
             fi
         fi
 
-        if [[ -e "${db}" && -n "${recorded}" ]]; then
-            url=${recorded}
-            rm -f "${marker}"
-            bashio::log.info "伺服器 URL：${url}（第一次啟動時決定；之後改主機名稱不會變，要改請在設定頁填完整網址，所有裝置要重新登入）"
-        elif [[ -e "${db}" && ! -e "${marker}" ]]; then
-            url=${WOOW_LEGACY_SERVER_URL}
-            woow_server_url_save "${record}" "${url}"
-            bashio::log.info "伺服器 URL：${url}（更新前就在使用的值，已登入的裝置不必重新登入）"
-        else
-            # 還沒有資料庫，或上次是暫用的值：只要還沒有裝置，就可以用主機名稱
+        if [[ -e "${db}" && -e "${marker}" ]]; then
+            # 上次是暫用的值（標記優先於記錄檔）：只要還沒有裝置，就改用主機名稱
             derived=$(woow_server_url_host_url) || derived=''
-            if [[ -e "${db}" ]]; then
-                count=$(woow_server_url_nodes "${db}") || count=''
-                [[ "${count}" =~ ^[0-9]+$ ]] || count=''
-            else
-                count=0
-            fi
+            count=$(woow_server_url_nodes "${db}") || count=''
+            [[ "${count}" =~ ^[0-9]+$ ]] || count=''
             if [[ -n "${derived}" && "${count}" == 0 ]]; then
-                url=${derived}
-                woow_server_url_save "${record}" "${url}"
-                rm -f "${marker}"
-                bashio::log.info "伺服器 URL：${url}（設定頁留空，用這台的主機名稱；第一個裝置登入後就固定）"
+                if woow_server_url_save "${record}" "${derived}" && woow_server_url_drop "${marker}"; then
+                    url=${derived}
+                    bashio::log.info "伺服器 URL：${url}（設定頁留空，用這台的主機名稱；之後改主機名稱不會變）"
+                else
+                    url=${WOOW_LEGACY_SERVER_URL}
+                    bashio::log.warning "無法記下 ${derived}，伺服器 URL 這次照舊暫用 ${url}，下次啟動再試。"
+                fi
             elif [[ -n "${count}" && "${count}" != 0 ]]; then
                 url=${WOOW_LEGACY_SERVER_URL}
-                woow_server_url_save "${record}" "${url}"
-                rm -f "${marker}"
+                if woow_server_url_save "${record}" "${url}"; then
+                    woow_server_url_drop "${marker}" || true
+                else
+                    bashio::log.warning "無法寫入 ${record}；伺服器 URL 仍是 ${url}。"
+                fi
                 bashio::log.info "伺服器 URL：${url}（暫用時已有 ${count} 個裝置登入，固定使用這個值，裝置不必重新登入）"
             else
                 url=${WOOW_LEGACY_SERVER_URL}
-                if ! : > "${marker}" 2> /dev/null; then
-                    bashio::log.warning "無法寫入 ${marker}。"
-                fi
                 if [[ -z "${derived}" ]]; then
                     bashio::log.warning "讀不到合格的主機名稱，伺服器 URL 暫用 ${url}；還沒有裝置登入前，之後的啟動會再試主機名稱。建議在設定頁填 http://<這台的 IP>:28080。"
                 else
                     bashio::log.warning "數不出已登入的裝置數，伺服器 URL 暫用 ${url}，下次啟動再試（裝置登入後才改網址，所有裝置都要重新登入）。"
                 fi
+            fi
+        elif [[ -e "${db}" && "${state}" == valid ]]; then
+            url=${recorded}
+            bashio::log.info "伺服器 URL：${url}（第一次啟動時決定；之後改主機名稱不會變，要改請在設定頁填完整網址，所有裝置要重新登入）"
+        elif [[ -e "${db}" && "${state}" == corrupt ]]; then
+            # 裝置用的是上次的值：沒開 ngrok 時就是上次產生的 config.yaml 裡的 server_url
+            if [[ "$(jq -r '.ngrok_enabled // false' "${options}")" != true ]]; then
+                previous=$(woow_server_url_previous "${config}") || previous=''
+            fi
+            if woow_server_url_valid "${previous}"; then
+                url=${previous}
+            else
+                url=$(woow_server_url_host_url) || url=${WOOW_LEGACY_SERVER_URL}
+            fi
+            if [[ "${url}" != "${WOOW_LEGACY_SERVER_URL}" ]] && ! woow_server_url_save "${record}" "${url}"; then
+                bashio::log.warning "無法寫入 ${record}，伺服器 URL 這次用 ${WOOW_LEGACY_SERVER_URL}。"
+                url=${WOOW_LEGACY_SERVER_URL}
+            elif [[ "${url}" == "${WOOW_LEGACY_SERVER_URL}" ]]; then
+                woow_server_url_save "${record}" "${url}" || woow_server_url_drop "${record}" || true
+            fi
+            bashio::log.info "伺服器 URL：${url}（記錄檔損壞後依上次的設定重新決定）"
+        elif [[ -e "${db}" ]]; then
+            url=${WOOW_LEGACY_SERVER_URL}
+            woow_server_url_save "${record}" "${url}" \
+                || bashio::log.warning "無法寫入 ${record}；伺服器 URL 仍是 ${url}。"
+            bashio::log.info "伺服器 URL：${url}（更新前就在使用的值，已登入的裝置不必重新登入）"
+        else
+            # 還沒有資料庫：還沒有任何裝置，用目前的主機名稱
+            derived=$(woow_server_url_host_url) || derived=''
+            if [[ -n "${derived}" ]]; then
+                if woow_server_url_save "${record}" "${derived}" && woow_server_url_drop "${marker}"; then
+                    url=${derived}
+                    bashio::log.info "伺服器 URL：${url}（設定頁留空，用這台的主機名稱；Headscale 建立資料庫後就固定）"
+                elif [[ "${state}" == valid && ! -e "${marker}" ]]; then
+                    url=${recorded}
+                    bashio::log.warning "無法記下 ${derived}，伺服器 URL 用先前記下的 ${url}。"
+                else
+                    url=${WOOW_LEGACY_SERVER_URL}
+                    woow_server_url_drop "${record}" || true
+                    woow_server_url_mark "${marker}" || true
+                    bashio::log.warning "無法記下 ${derived}，伺服器 URL 這次暫用 ${url}（不記下，還沒有裝置登入前，之後的啟動會再試）。"
+                fi
+            elif [[ "${state}" == valid && ! -e "${marker}" ]]; then
+                url=${recorded}
+                bashio::log.warning "讀不到合格的主機名稱，伺服器 URL 用先前記下的 ${url}。"
+            else
+                url=${WOOW_LEGACY_SERVER_URL}
+                woow_server_url_drop "${record}" || true
+                woow_server_url_mark "${marker}" || true
+                bashio::log.warning "讀不到合格的主機名稱，伺服器 URL 暫用 ${url}；還沒有裝置登入前，之後的啟動會再試主機名稱。建議在設定頁填 http://<這台的 IP>:28080。"
             fi
         fi
     fi
