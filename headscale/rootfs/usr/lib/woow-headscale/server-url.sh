@@ -11,6 +11,8 @@
 # 還沒有裝置的時候決定，決定後記在 data 的 .woow_server_url（隨備份走）：
 #   - 設定頁填了值（0.1.9 的預設值除外）：去掉前後空白後照用，不論有沒有資料庫。
 #     格式規則同 0.1.9 的 schema `url`（要有 scheme:// 與主機）。
+#     還沒有資料庫時，同時記下目前主機名稱的網址（這次不用它），之後清空欄位就用記錄的值，
+#     不會被當成 0.1.9 以前的安裝。讀不到主機名稱或寫不進去時，填的值照用。
 #   - 留空（含沒有這個 key、null、只有空白），或是 0.1.9 的預設值
 #     http://homeassistant.local:28080（出貨備份與 0.1.9 以前的安裝都存著它）：
 #       - 有記錄檔、內容是合格的網址，而且已有資料庫：用記錄的值。之後改主機名稱也不變。
@@ -28,7 +30,7 @@
 #   - 記錄檔的內容不是合格的網址（例如檔案損壞）、已有資料庫、沒有標記：寫 warning，
 #     依序改用上次產生的 config.yaml 裡的 server_url（沒開 ngrok 時那就是裝置在用的值）、
 #     目前主機名稱的網址、0.1.9 的預設值，並記下。
-# 不變的規則：除了 0.1.9 的預設值，任何網址都要先記進記錄檔（而且暫用標記已移除）才會使用。
+# 不變的規則：除了 0.1.9 的預設值與設定頁填的值，任何網址都要先記進記錄檔（而且暫用標記已移除）才會使用。
 # 寫不進去就這次用 0.1.9 的預設值（沒有記錄檔、已有資料庫時下次也會是它），裝置登入的
 # 網址之後不會變。主機名稱是 homeassistant 的官方機，結果和 0.1.9 完全相同。
 #
@@ -107,6 +109,22 @@ woow_server_url_previous() {
     sed -n 's/^server_url:[[:space:]]*"\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' "${1}" 2> /dev/null | head -n 1
 }
 
+# woow_server_url_reserve <record> <marker>：設定頁填了值、還沒有資料庫時，先記下主機名稱的網址，
+# 給之後清空欄位時用。一律回 0：記不下來不影響這次用填的值。
+woow_server_url_reserve() {
+    local derived
+    if ! derived=$(woow_server_url_host_url); then
+        bashio::log.info "讀不到合格的主機名稱，沒有記下留空時要用的網址；這次用設定頁填的值，不受影響。"
+        return 0
+    fi
+    if woow_server_url_save "${1}" "${derived}"; then
+        woow_server_url_drop "${2}" || true
+    else
+        bashio::log.warning "無法寫入 ${1}，沒有記下留空時要用的網址 ${derived}；這次用設定頁填的值，不受影響。"
+    fi
+    return 0
+}
+
 # woow_server_url <options.json> <data dir> [<current headscale config.yaml>]
 # 會就地把 <options.json> 的 server_url 改寫為實際使用的值。
 woow_server_url() {
@@ -126,6 +144,7 @@ woow_server_url() {
         fi
         url=${want}
         bashio::log.info "伺服器 URL：${url}（設定頁填的值）"
+        [[ -e "${db}" ]] || woow_server_url_reserve "${record}" "${marker}"
     else
         if [[ -e "${record}" ]]; then
             recorded=$(< "${record}") || recorded=''

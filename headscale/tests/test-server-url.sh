@@ -96,12 +96,14 @@ for v in '""' "\"${LEGACY}\"" '"__absent__"'; do
 done
 pass
 
-# 9. 設定頁填的值（去掉前後空白）照用，不論有沒有資料庫、主機名稱是什麼，也不寫記錄檔
+# 9. 設定頁填的值（去掉前後空白）照用，不論有沒有資料庫、主機名稱是什麼；
+#    還沒有資料庫時記下主機名稱的網址，已有資料庫時不寫記錄檔
 for withdb in no yes; do
     reset; [[ "${withdb}" == yes ]] && db
     host='simon'; start '"  https://vpn.example.com  "'
     [[ "$(got)" == 'https://vpn.example.com' ]] || fail "explicit (db ${withdb}): got '$(got)'"
-    [[ -z "$(locked)" ]] || fail "explicit (db ${withdb}): must not write the record"
+    want_record='http://simon.local:28080'; [[ "${withdb}" == yes ]] && want_record=''
+    [[ "$(locked)" == "${want_record}" ]] || fail "explicit (db ${withdb}): record '$(locked)'"
 done
 reset; start '"http://192.168.2.25:28080"'
 [[ "$(got)" == 'http://192.168.2.25:28080' ]] || fail "explicit IP: got $(got)"
@@ -224,6 +226,39 @@ reset; host='simon'; start
 [[ "$(jq -r .ngrok_authtoken "${work}/options.json")" == fake-token ]] || fail 'other options kept'
 [[ "$(jq -r .magic_dns_base_domain "${work}/options.json")" == ts.local ]] || fail 'other options kept'
 ! grep -q fake-token "${work}/log" || fail 'token must never reach the log'
+pass
+
+# 21. 新機第一次啟動就填值、裝置登入後清空 → 第一次啟動時的主機名稱，不是 homeassistant.local
+for cleared in '""' "\"${LEGACY}\""; do
+    reset; host='simon'; start '"http://192.168.1.5:28080"'
+    [[ "$(got)" == 'http://192.168.1.5:28080' ]] || fail "typed on a new box: got $(got)"
+    db; nodes=2; start '"http://192.168.1.5:28080"'
+    host='apporo'; start "${cleared}"
+    [[ "$(got)" == 'http://simon.local:28080' ]] || fail "typed on a new box, then cleared to ${cleared}: got $(got)"
+    [[ "$(warns)" == 0 ]] || fail 'typed on a new box, then cleared: no warning'
+done
+pass
+
+# 22. 0.1.9 以前就裝好的，填值後清空 → 仍是 homeassistant.local（不論填值前有沒有先用 0.1.10 啟動過）
+for first in no yes; do
+    reset; db; host='simon'; nodes=2
+    [[ "${first}" == no ]] || start
+    start '"http://192.168.1.5:28080"'
+    [[ "$(got)" == 'http://192.168.1.5:28080' ]] || fail "typed on an old install: got $(got)"
+    start
+    [[ "$(got)" == "${LEGACY}" && "$(locked)" == "${LEGACY}" ]] || fail "typed on an old install, then cleared: got $(got) / $(locked)"
+done
+pass
+
+# 23. 新機填值，但記錄寫不進去、標記刪不掉、或讀不到主機名稱 → 填的值照用，不停機
+reset; host='simon'; fail_mv='.woow_server_url'; start '"http://192.168.1.5:28080"'
+[[ "$(got)" == 'http://192.168.1.5:28080' ]] || fail "typed, record not writable: got $(got)"
+[[ -z "$(locked)" ]] || fail 'typed, record not writable: no record'
+[[ "$(warns)" == 1 ]] && grep -q '^WARN 無法寫入 .*http://simon.local:28080' "${work}/log" || fail 'typed, record not writable: one warning'
+reset; host='simon'; : > "${work}/data/.woow_server_url_fallback"; fail_rm='.woow_server_url_fallback'; start '"http://192.168.1.5:28080"'
+[[ "$(got)" == 'http://192.168.1.5:28080' ]] || fail "typed, marker not removable: got $(got)"
+reset; host_rc=1; start '"http://192.168.1.5:28080"'
+[[ "$(got)" == 'http://192.168.1.5:28080' && -z "$(locked)" && "$(warns)" == 0 ]] || fail "typed, no host name: got $(got)"
 pass
 
 echo "PASS: server_url (${passed} cases)"
