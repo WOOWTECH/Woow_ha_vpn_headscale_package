@@ -52,6 +52,7 @@ jobs:
           bash "${ADDON}/tests/test-options.sh"
           bash "${ADDON}/tests/test-ngrok-domain.sh"
           bash "${ADDON}/tests/test-magic-dns-domain.sh"
+          bash "${ADDON}/tests/test-server-url.sh"
 
       - name: Check the manifest
         id: manifest

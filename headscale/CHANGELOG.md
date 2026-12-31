@@ -2,6 +2,14 @@
 
 本檔案記錄 **Woow Headscale VPN** add-on 的版本變更。
 
+## 0.1.10 (2026-12-31)
+
+- 伺服器 URL（`server_url`）的預設值改成空白：留空時用 `http://<這台的主機名稱>.local:28080`（主機名稱取自 Supervisor）。以前寫死 `http://homeassistant.local:28080`，主機改名後（例如品牌機的 `simon`）裝置就連不到這個名稱。官方機的主機名稱是 `homeassistant`，結果和以前相同。
+- 主機名稱只在 Headscale 建立資料庫之前決定，之後記在 data 裡固定使用：主機之後改名，已登入的裝置不必重新登入。要換網址請在設定頁填完整網址（所有裝置要重新登入，與以前相同）。
+- 舊的預設值 `http://homeassistant.local:28080` 視同留空。已有資料庫（0.1.9 以前就裝好）的 add-on 更新後沿用 `http://homeassistant.local:28080`，不論主機名稱是什麼；設定頁填了其他值的照用。
+- 欄位型別從 `url` 改成選填文字（`str?`），因為 Supervisor 的 `url?` 不收空字串；填了值時啟動會用同樣的規則檢查（要有 `scheme://` 與主機），不合格就停下並說明。已存的值不受影響。
+- 讀不到合格的主機名稱時用 `http://homeassistant.local:28080` 並寫 warning，不會停下。
+
 ## 0.1.9 (2026-12-27)
 
 - ngrok 固定網域（`ngrok_domain`）改用與 PaaS 相同的網域規則：至少兩段、每段 1–63 個英數或 `-`、總長不超過 253、最後一段不能全是數字。照收前面的 `https://`、`http://` 與結尾的 `/`。
