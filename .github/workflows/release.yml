@@ -52,6 +52,7 @@ jobs:
           bash "${ADDON}/tests/test-options.sh"
           bash "${ADDON}/tests/test-ngrok-domain.sh"
           bash "${ADDON}/tests/test-magic-dns-domain.sh"
+          bash "${ADDON}/tests/test-server-url.sh"
 
       - name: Check the manifest
         id: manifest
@@ -91,6 +92,15 @@ jobs:
           ADDON: ${{ matrix.addon }}
           VERSION: ${{ steps.manifest.outputs.version }}
         run: bash "${ADDON}/tests/test-log-level.sh" "local/${ADDON}:${VERSION}"
+
+      # An empty server_url under a stand-in Supervisor: /info failing (one warning, no ERROR
+      # line), then the host name before any device logs in, and the fallback kept once one has
+      # (pipeline simon-shipping/414).
+      - name: Boot the image with an empty server_url
+        env:
+          ADDON: ${{ matrix.addon }}
+          VERSION: ${{ steps.manifest.outputs.version }}
+        run: bash "${ADDON}/tests/test-server-url-boot.sh" "local/${ADDON}:${VERSION}"
 
       - name: Smoke test Headscale and Headplane artifacts
         env:
